@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: redhatlxg/xiaoxiao-ktv
-          ref: feature/ui-commercial-karaoke-home-187
+          ref: fix/1.9.30-hide-license-storage-details
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
           path: source
           persist-credentials: false
