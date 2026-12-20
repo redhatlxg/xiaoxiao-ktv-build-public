@@ -50,8 +50,10 @@ jobs:
                   if response.status != 200:
                       raise SystemExit(f"::error::Private repository check returned HTTP {response.status}.")
           except urllib.error.HTTPError as error:
-              if error.code in (401, 404):
-                  raise SystemExit("::error::The token is invalid or does not have access to the private KTV repository.")
+              if error.code == 401:
+                  raise SystemExit("::error::GitHub rejected the token (HTTP 401). The saved token is expired, revoked, malformed, or not the generated token value.")
+              if error.code == 404:
+                  raise SystemExit("::error::GitHub did not expose the private KTV repository (HTTP 404). The token may be valid, but redhatlxg/xiaoxiao-ktv is not selected/granted to it, or the repository owner/name is wrong.")
               raise SystemExit(f"::error::Private repository check failed with HTTP {error.code}.")
           except Exception as error:
               raise SystemExit(f"::error::Private repository check failed: {type(error).__name__}: {error}")
