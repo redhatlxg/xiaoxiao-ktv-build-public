@@ -35,7 +35,7 @@ jobs:
           if raw_token.lower().startswith("bearer "):
               raw_token = raw_token[7:]
           token = "".join(raw_token.split())
-          if len(token) >= 2 and token[0] == token[-1] and token[0] in ("\\"", "'"):
+          if len(token) >= 2 and token[0] == token[-1] and token[0] in (chr(34), chr(39)):
               token = token[1:-1]
           if not token:
               raise SystemExit("::error::SOURCE_REPO_TOKEN is empty. Add the token in Actions secrets.")
