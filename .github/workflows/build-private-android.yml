@@ -31,14 +31,14 @@ jobs:
           import urllib.error
           import urllib.request
 
-          token = os.environ.get("SOURCE_REPO_TOKEN", "").strip()
-          if token.lower().startswith("bearer "):
-              token = token[7:].strip()
+          raw_token = os.environ.get("SOURCE_REPO_TOKEN", "").strip()
+          if raw_token.lower().startswith("bearer "):
+              raw_token = raw_token[7:]
+          token = "".join(raw_token.split())
+          if len(token) >= 2 and token[0] == token[-1] and token[0] in ("\\"", "'"):
+              token = token[1:-1]
           if not token:
               raise SystemExit("::error::SOURCE_REPO_TOKEN is empty. Add the token in Actions secrets.")
-          if any(ch.isspace() for ch in token):
-              raise SystemExit("::error::SOURCE_REPO_TOKEN contains internal whitespace. Re-copy the token without spaces or line breaks.")
-
           request = urllib.request.Request(
               "https://api.github.com/repos/redhatlxg/xiaoxiao-ktv",
               headers={
@@ -64,6 +64,7 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("token=" + token + "\n")
           print("Private source repository read access verified; token formatting normalized.")
+          PY
 
       - name: Checkout public build workflow
         uses: actions/checkout@v4
