@@ -1,4 +1,4 @@
-name: Build private Android source (QA APK) # token setup verification
+name: Build private Android source (QA APK) # normalized private token validation
 
 on:
   workflow_dispatch:
@@ -20,22 +20,50 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Verify private source access token
+      - name: Verify and normalize private source access token
+        id: verify-source
         env:
           SOURCE_REPO_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+        shell: bash
         run: |
-          if [ -z "$SOURCE_REPO_TOKEN" ]; then
-            echo "::error::Missing repository secret SOURCE_REPO_TOKEN. See README.md for setup instructions."
-            exit 1
-          fi
-          if ! curl --fail --silent --show-error \
-            -H "Authorization: Bearer ${SOURCE_REPO_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            https://api.github.com/repos/redhatlxg/xiaoxiao-ktv >/dev/null; then
-            echo "::error::SOURCE_REPO_TOKEN exists but cannot read redhatlxg/xiaoxiao-ktv. Replace it with a fine-grained token limited to this repo and Contents: Read-only."
-            exit 1
-          fi
-          echo "Private source repository read access verified."
+          python3 - <<'PY'
+          import os
+          import urllib.error
+          import urllib.request
+
+          token = os.environ.get("SOURCE_REPO_TOKEN", "").strip()
+          if token.lower().startswith("bearer "):
+              token = token[7:].strip()
+          if not token:
+              raise SystemExit("::error::SOURCE_REPO_TOKEN is empty. Add the token in Actions secrets.")
+          if any(ch.isspace() for ch in token):
+              raise SystemExit("::error::SOURCE_REPO_TOKEN contains internal whitespace. Re-copy the token without spaces or line breaks.")
+
+          request = urllib.request.Request(
+              "https://api.github.com/repos/redhatlxg/xiaoxiao-ktv",
+              headers={
+                  "Authorization": "Bearer " + token,
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              },
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=25) as response:
+                  if response.status != 200:
+                      raise SystemExit(f"::error::Private repository check returned HTTP {response.status}.")
+          except urllib.error.HTTPError as error:
+              if error.code == 401:
+                  raise SystemExit("::error::GitHub rejected SOURCE_REPO_TOKEN (HTTP 401). Check token validity, owner and repository scope.")
+              if error.code == 404:
+                  raise SystemExit("::error::Token cannot access the private repository. Grant this token access to redhatlxg/xiaoxiao-ktv.")
+              raise SystemExit(f"::error::Private repository check failed with HTTP {error.code}.")
+          except Exception as error:
+              raise SystemExit(f"::error::Private repository check failed: {type(error).__name__}: {error}")
+
+          print("::add-mask::" + token)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("token=" + token + "\\n")
+          print("Private source repository read access verified; token formatting normalized.")
 
       - name: Checkout public build workflow
         uses: actions/checkout@v4
@@ -45,7 +73,7 @@ jobs:
         with:
           repository: redhatlxg/xiaoxiao-ktv
           ref: fix/1.9.30-hide-license-storage-details
-          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          token: ${{ steps.verify-source.outputs.token }}
           path: source
           persist-credentials: false
 
@@ -88,5 +116,3 @@ jobs:
           path: source/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
-
-# Retry after repository secret was configured and confirmed by owner.
