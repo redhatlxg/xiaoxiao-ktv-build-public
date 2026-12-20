@@ -28,15 +28,15 @@ jobs:
         run: |
           python3 - <<'PY'
           import os
+          import re
           import urllib.error
           import urllib.request
 
-          raw_token = os.environ.get("SOURCE_REPO_TOKEN", "").strip()
-          if raw_token.lower().startswith("bearer "):
-              raw_token = raw_token[7:]
-          token = "".join(raw_token.split())
-          if len(token) >= 2 and token[0] == token[-1] and token[0] in (chr(34), chr(39)):
-              token = token[1:-1]
+          raw_token = os.environ.get("SOURCE_REPO_TOKEN", "")
+          candidates = re.findall(r"(?:github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+)", raw_token)
+          if len(candidates) != 1:
+              raise SystemExit("::error::SOURCE_REPO_TOKEN must contain exactly one GitHub token (github_pat_... or ghp_...). Re-copy only the token value.")
+          token = candidates[0]
           if not token:
               raise SystemExit("::error::SOURCE_REPO_TOKEN is empty. Add the token in Actions secrets.")
           request = urllib.request.Request(
