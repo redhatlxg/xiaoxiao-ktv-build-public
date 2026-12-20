@@ -1,4 +1,4 @@
-name: Build private Android source (QA APK) # normalized private token validation
+name: Build private Android source (private APK release)
 
 on:
   workflow_dispatch:
@@ -13,12 +13,12 @@ permissions:
 
 concurrency:
   group: private-android-qa-build
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   qa-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Verify and normalize private source access token
         id: verify-source
@@ -35,10 +35,8 @@ jobs:
           raw_token = os.environ.get("SOURCE_REPO_TOKEN", "")
           candidates = re.findall(r"(?:github_pat_[A-Za-z0-9_]+|ghp_[A-Za-z0-9]+)", raw_token)
           if len(candidates) != 1:
-              raise SystemExit("::error::SOURCE_REPO_TOKEN must contain exactly one GitHub token (github_pat_... or ghp_...). Re-copy only the token value.")
+              raise SystemExit("::error::SOURCE_REPO_TOKEN is missing or invalid. Add one fine-grained token with Contents read/write access to redhatlxg/xiaoxiao-ktv.")
           token = candidates[0]
-          if not token:
-              raise SystemExit("::error::SOURCE_REPO_TOKEN is empty. Add the token in Actions secrets.")
           request = urllib.request.Request(
               "https://api.github.com/repos/redhatlxg/xiaoxiao-ktv",
               headers={
@@ -52,10 +50,8 @@ jobs:
                   if response.status != 200:
                       raise SystemExit(f"::error::Private repository check returned HTTP {response.status}.")
           except urllib.error.HTTPError as error:
-              if error.code == 401:
-                  raise SystemExit("::error::GitHub rejected SOURCE_REPO_TOKEN (HTTP 401). Check token validity, owner and repository scope.")
-              if error.code == 404:
-                  raise SystemExit("::error::Token cannot access the private repository. Grant this token access to redhatlxg/xiaoxiao-ktv.")
+              if error.code in (401, 404):
+                  raise SystemExit("::error::The token is invalid or does not have access to the private KTV repository.")
               raise SystemExit(f"::error::Private repository check failed with HTTP {error.code}.")
           except Exception as error:
               raise SystemExit(f"::error::Private repository check failed: {type(error).__name__}: {error}")
@@ -63,7 +59,7 @@ jobs:
           print("::add-mask::" + token)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               output.write("token=" + token + "\n")
-          print("Private source repository read access verified; token formatting normalized.")
+          print("Private source read access verified.")
           PY
 
       - name: Checkout public build workflow
@@ -83,37 +79,44 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
+          cache-dependency-path: source/**/*.gradle*
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;36.0.0 platform-tools"
 
-      - name: Replace production offline-license key with ephemeral QA-only key
-        working-directory: source
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import pathlib, re, secrets
-          path = pathlib.Path("app/src/main/java/com/local/ktv/ShortLicenseCodec.kt")
-          content = path.read_text(encoding="utf-8")
-          content, count = re.subn(
-              r'(private const val HMAC_KEY_HEX = ")[0-9a-fA-F]{64}(")',
-              lambda m: m.group(1) + secrets.token_hex(32) + m.group(2),
-              content
-          )
-          if count != 1:
-              raise SystemExit(f"Expected exactly one production key to replace, found {count}")
-          path.write_text(content, encoding="utf-8")
-          print("Production license key replaced with a one-build QA key.")
-          PY
-
-      - name: Build TV QA APK
+      - name: Build TV debug APK
         working-directory: source
         run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
-      - name: Upload TV QA APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: xiaoxiao-ktv-ui-qa-apk
-          path: source/app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
+      - name: Verify APK and record version
+        id: apk
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="source/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          VERSION_NAME="$(grep -oE 'versionName \"[^\"]+\"' source/app/build.gradle | head -n 1 | cut -d '\"' -f 2)"
+          test "$VERSION_NAME" = "1.9.30"
+          echo "version_name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          sha256sum "$APK" | tee "$APK.sha256"
+          ls -lh "$APK" "$APK.sha256"
+
+      - name: Upload APK to the PRIVATE source repository
+        env:
+          GH_TOKEN: ${{ steps.verify-source.outputs.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="source/app/build/outputs/apk/debug/app-debug.apk"
+          SOURCE_SHA="$(git -C source rev-parse HEAD)"
+          TAG="xiaoxiao-ktv-v1.9.30-build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            "$APK#xiaoxiao-ktv-1.9.30-tv-debug.apk" \
+            "$APK.sha256#xiaoxiao-ktv-1.9.30-tv-debug.apk.sha256" \
+            --repo redhatlxg/xiaoxiao-ktv \
+            --title "晓晓呀KTV 1.9.30 盒子测试包 #${GITHUB_RUN_NUMBER}" \
+            --notes "Debug 测试包。源码分支：fix/1.9.30-hide-license-storage-details；源码提交：$SOURCE_SHA。该 APK 使用 debug 签名和 .qa 包名，不是正式签名发布包。" \
+            --target "$SOURCE_SHA"
