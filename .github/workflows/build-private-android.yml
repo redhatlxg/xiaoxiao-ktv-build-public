@@ -62,7 +62,7 @@ jobs:
 
           print("::add-mask::" + token)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write("token=" + token + "\\n")
+              output.write("token=" + token + "\n")
           print("Private source repository read access verified; token formatting normalized.")
 
       - name: Checkout public build workflow
